@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Bilibili 首页屏蔽含AI生成内容视频和直播
+// @name         bilibili-filter
 // @description  Hide AI-generated videos (含AI生成内容 / 作者声明：该视频使用人工智能合成技术) and live-stream cards on the bilibili homepage and search
-// @version      1.5
+// @version      1.6
 // @match        *://www.bilibili.com/
 // @match        *://www.bilibili.com/?*
 // @match        *://www.bilibili.com/index.html*
@@ -20,15 +20,16 @@
     //   含AI生成内容 / 可能含AI生成内容 / 作者声明：该视频使用人工智能合成技术
     const AI_RE = /含AI生成内容|人工智能合成/;
     const CARD_SEL = '.feed-card, .bili-feed-card, .bili-video-card, .bili-live-card, .floor-single-card, .recommended-card, .video-list > div';
-    const CACHE_KEY = 'hideAI.cache.v2';
+    const CACHE_KEY = 'bilibiliFilter.cache.v2';
     const CACHE_TTL = 7 * 24 * 3600 * 1000;
     const MAX_CONCURRENT = 4;
     // Live-stream cards are hidden unconditionally (except on search's own 直播 tab).
     const BLOCK_LIVE = !(location.hostname === 'search.bilibili.com' && location.pathname.startsWith('/live'));
 
-    // Hide checked-and-flagged cards; .hide-ai-card is set on the outermost card wrapper.
+    // Hide checked-and-flagged cards; .bilibili-filter-hidden is set on the outermost card wrapper.
+    const HIDDEN_CLASS = 'bilibili-filter-hidden';
     const style = document.createElement('style');
-    style.textContent = '.hide-ai-card{display:none!important}';
+    style.textContent = `.${HIDDEN_CLASS}{display:none!important}`;
     (document.head || document.documentElement).appendChild(style);
 
     let cache = {};
@@ -95,8 +96,8 @@
 
     const stats = { scans: 0, cards: 0, live: 0, hidden: 0, api: 0, apiFail: 0 };
     function setHidden(card, bvid, hide) {
-        if (card.dataset.hideAiBvid !== bvid) return;
-        card.classList.toggle('hide-ai-card', hide);
+        if (card.dataset.bilibiliFilterKey !== bvid) return;
+        card.classList.toggle(HIDDEN_CLASS, hide);
         relayout(card.parentElement);
     }
 
@@ -109,28 +110,28 @@
         if (!container) return;
         const kids = [...container.children];
         // 1. reset our overrides and measure the natural per-slot style
-        const ai = kids.map((k) => k.classList.contains('hide-ai-card'));
+        const hidden = kids.map((k) => k.classList.contains(HIDDEN_CLASS));
         kids.forEach((k) => {
-            if (k.dataset.hideAiSlot) {
+            if (k.dataset.bilibiliFilterSlot) {
                 k.style.removeProperty('margin-top');
                 k.style.removeProperty('display');
-                delete k.dataset.hideAiSlot;
+                delete k.dataset.bilibiliFilterSlot;
             }
-            k.classList.remove('hide-ai-card');
+            k.classList.remove(HIDDEN_CLASS);
         });
         const slots = kids.map((k) => {
             const cs = getComputedStyle(k);
             return { mt: cs.marginTop, display: cs.display };
         });
-        kids.forEach((k, i) => { if (ai[i]) k.classList.add('hide-ai-card'); });
-        if (!ai.some(Boolean)) { touched.delete(container); return; }
+        kids.forEach((k, i) => { if (hidden[i]) k.classList.add(HIDDEN_CLASS); });
+        if (!hidden.some(Boolean)) { touched.delete(container); return; }
         touched.add(container);
         // 2. map visible items onto slots in order
         let j = 0;
         kids.forEach((k, i) => {
-            if (ai[i]) return;
+            if (hidden[i]) return;
             const slot = slots[j++];
-            k.dataset.hideAiSlot = '1';
+            k.dataset.bilibiliFilterSlot = '1';
             k.style.setProperty('margin-top', slot.mt, 'important');
             k.style.setProperty('display', slot.display, 'important');
         });
@@ -146,8 +147,8 @@
             if (!card || seen.has(card) || card.querySelector('a[href*="/video/BV"]')) return;
             seen.add(card);
             live++;
-            card.dataset.hideAiBvid = 'live'; // invalidates any pending video lookup for this element
-            card.classList.add('hide-ai-card');
+            card.dataset.bilibiliFilterKey = 'live'; // invalidates any pending video lookup for this element
+            card.classList.add(HIDDEN_CLASS);
         });
         stats.live = live;
         document.querySelectorAll('a[href*="/video/BV"]').forEach((a) => {
@@ -157,21 +158,21 @@
             if (!card || seen.has(card)) return;
             seen.add(card);
             const bvid = m[1];
-            card.dataset.hideAiBvid = bvid;
+            card.dataset.bilibiliFilterKey = bvid;
             // Label rendered on the card itself (re-checked every scan, since
             // the refresh button reuses card elements and swaps their content).
-            if (AI_RE.test(card.textContent)) { card.classList.add('hide-ai-card'); return; }
+            if (AI_RE.test(card.textContent)) { card.classList.add(HIDDEN_CLASS); return; }
             const c = cache[bvid];
-            if (c) { card.classList.toggle('hide-ai-card', c.ai); return; }
-            card.classList.remove('hide-ai-card');
+            if (c) { card.classList.toggle(HIDDEN_CLASS, c.ai); return; }
+            card.classList.remove(HIDDEN_CLASS);
             isAI(bvid).then((ai) => setHidden(card, bvid, ai));
         });
         const containers = new Set(touched);
         seen.forEach((c) => containers.add(c.parentElement));
         containers.forEach(relayout);
         stats.cards = seen.size;
-        stats.hidden = document.querySelectorAll('.hide-ai-card').length;
-        document.documentElement.dataset.hideAi = JSON.stringify(stats);
+        stats.hidden = document.querySelectorAll(`.${HIDDEN_CLASS}`).length;
+        document.documentElement.dataset.bilibiliFilter = JSON.stringify(stats);
     }
 
     let scheduled = false;
