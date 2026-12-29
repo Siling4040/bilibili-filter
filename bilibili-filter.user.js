@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         bilibili-filter
-// @description  Hide AI-generated videos (含AI生成内容 / 作者声明：该视频使用人工智能合成技术), live-stream cards, and videos matching title keywords on the bilibili homepage and search
-// @version      1.7
+// @description  Hide AI-generated videos, live-stream cards, ads (feed cards and floating ad), and videos matching title keywords on the bilibili homepage and search
+// @version      1.8
 // @match        *://www.bilibili.com/
 // @match        *://www.bilibili.com/?*
 // @match        *://www.bilibili.com/index.html*
@@ -24,6 +24,12 @@
     const TITLE_KEYWORDS_LOWER = TITLE_KEYWORDS.filter(Boolean).map((kw) => kw.toLowerCase());
     const TITLE_SEL = '.bili-video-card__info--tit, .title';
     const CARD_SEL = '.feed-card, .bili-feed-card, .bili-video-card, .bili-live-card, .floor-single-card, .recommended-card, .video-list > div';
+    // Ad content cards (homepage & search). Matched via outerCard() so the
+    // top-of-page adblock-detection bait outside any card container is untouched.
+    const AD_SEL = 'a[href*="cm.bilibili.com"], a[data-target-url], .bili-video-card__info--ad, .bili-video-card__info--ad-creative, .bili-video-card__info--rcmd-text';
+    const AD_BADGE_RE = /^(?:广告|Ad)$/i;
+    // Floating side-palette ad icon/popup (FixedAdCard) and its teleported body card.
+    const FLOATING_AD_SEL = '.palette-button-wrap .fixed-card, .adcard, .palette-button-adcard';
     const CACHE_KEY = 'bilibiliFilter.cache.v2';
     const CACHE_TTL = 7 * 24 * 3600 * 1000;
     const MAX_CONCURRENT = 4;
@@ -33,7 +39,7 @@
     // Hide checked-and-flagged cards; .bilibili-filter-hidden is set on the outermost card wrapper.
     const HIDDEN_CLASS = 'bilibili-filter-hidden';
     const style = document.createElement('style');
-    style.textContent = `.${HIDDEN_CLASS}{display:none!important}`;
+    style.textContent = `.${HIDDEN_CLASS},${FLOATING_AD_SEL}{display:none!important}`;
     (document.head || document.documentElement).appendChild(style);
 
     let cache = {};
@@ -117,7 +123,7 @@
         return TITLE_KEYWORDS_LOWER.some((kw) => lower.includes(kw));
     }
 
-    const stats = { scans: 0, cards: 0, live: 0, title: 0, hidden: 0, api: 0, apiFail: 0 };
+    const stats = { scans: 0, cards: 0, live: 0, ad: 0, title: 0, hidden: 0, api: 0, apiFail: 0 };
     function setHidden(card, bvid, hide) {
         if (card.dataset.bilibiliFilterKey !== bvid) return;
         card.classList.toggle(HIDDEN_CLASS, hide);
@@ -174,6 +180,21 @@
             card.classList.add(HIDDEN_CLASS);
         });
         stats.live = live;
+        // Ad content cards: ad links/markers or an explicit "广告"/"Ad" cover badge.
+        let ad = 0;
+        const markAd = (el) => {
+            const card = outerCard(el);
+            if (!card || seen.has(card)) return;
+            seen.add(card);
+            ad++;
+            card.dataset.bilibiliFilterKey = 'ad'; // invalidates any pending video lookup
+            card.classList.add(HIDDEN_CLASS);
+        };
+        document.querySelectorAll(AD_SEL).forEach(markAd);
+        document.querySelectorAll('.bili-video-card__stats--text').forEach((el) => {
+            if (AD_BADGE_RE.test(el.textContent.trim())) markAd(el);
+        });
+        stats.ad = ad;
         let title = 0;
         document.querySelectorAll('a[href*="/video/BV"]').forEach((a) => {
             const m = a.href.match(/\/video\/(BV[0-9A-Za-z]{10})/);
@@ -219,7 +240,7 @@
     }
 
     new MutationObserver(schedule).observe(document.documentElement, {
-        childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'title'],
+        childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'title', 'data-target-url'],
     });
     document.addEventListener('DOMContentLoaded', schedule);
     window.addEventListener('resize', schedule); // slot styles depend on media queries

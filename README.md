@@ -4,6 +4,7 @@ Userscript that filters the bilibili homepage and search results (`search.bilibi
 
 - **AI-generated videos**: hides videos labeled **含AI生成内容** (including 可能含AI生成内容) or **作者声明：该视频使用人工智能合成技术**. Since the homepage feed doesn't carry the label, each card's video is checked via `api.bilibili.com/x/web-interface/view` (`argue_info.argue_msg`), max 4 requests in parallel, cached in `localStorage` for 7 days.
 - **Live-stream cards (直播)**: hides any card linking to `live.bilibili.com` that has no video link. Not applied on search's own 直播 tab (`search.bilibili.com/live`).
+- **Ads**: hides ad content cards in homepage and search feeds (normal ads, game mini-program ads, promoted video ads) and the floating side-palette ad (`FixedAdCard` / popup banner) without touching bilibili's adblock-detection bait.
 - **Title keywords**: hides video cards whose title contains any configured keyword (case-insensitive substring match; default: `为什么`, `从夯到拉`, `锐评`), checked before the API lookup.
 
 Also:
