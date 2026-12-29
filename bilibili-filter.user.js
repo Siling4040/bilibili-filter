@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         bilibili-filter
-// @description  Hide AI-generated videos (含AI生成内容 / 作者声明：该视频使用人工智能合成技术) and live-stream cards on the bilibili homepage and search
-// @version      1.6
+// @description  Hide AI-generated videos (含AI生成内容 / 作者声明：该视频使用人工智能合成技术), live-stream cards, and videos matching title keywords on the bilibili homepage and search
+// @version      1.7
 // @match        *://www.bilibili.com/
 // @match        *://www.bilibili.com/?*
 // @match        *://www.bilibili.com/index.html*
@@ -19,6 +19,10 @@
     // Labels seen in argue_info.argue_msg:
     //   含AI生成内容 / 可能含AI生成内容 / 作者声明：该视频使用人工智能合成技术
     const AI_RE = /含AI生成内容|人工智能合成/;
+    // Case-insensitive substring filter on video card titles.
+    const TITLE_KEYWORDS = ['为什么', '从夯到拉', '锐评'];
+    const TITLE_KEYWORDS_LOWER = TITLE_KEYWORDS.filter(Boolean).map((kw) => kw.toLowerCase());
+    const TITLE_SEL = '.bili-video-card__info--tit, .title';
     const CARD_SEL = '.feed-card, .bili-feed-card, .bili-video-card, .bili-live-card, .floor-single-card, .recommended-card, .video-list > div';
     const CACHE_KEY = 'bilibiliFilter.cache.v2';
     const CACHE_TTL = 7 * 24 * 3600 * 1000;
@@ -94,7 +98,26 @@
         return card;
     }
 
-    const stats = { scans: 0, cards: 0, live: 0, hidden: 0, api: 0, apiFail: 0 };
+    function cardTitle(card) {
+        const el = card.querySelector(TITLE_SEL);
+        if (el) {
+            const titled = el.getAttribute('title') ? el : el.querySelector('[title]');
+            const t = (titled && titled.getAttribute('title')) || el.textContent || '';
+            if (t.trim()) return t;
+        }
+        const link = card.querySelector('a[href*="/video/BV"][title]');
+        if (link && link.getAttribute('title').trim()) return link.getAttribute('title');
+        const img = card.querySelector('img[alt]');
+        return (img && img.getAttribute('alt')) || '';
+    }
+
+    function matchTitleKeyword(title) {
+        if (!title || !TITLE_KEYWORDS_LOWER.length) return false;
+        const lower = title.toLowerCase();
+        return TITLE_KEYWORDS_LOWER.some((kw) => lower.includes(kw));
+    }
+
+    const stats = { scans: 0, cards: 0, live: 0, title: 0, hidden: 0, api: 0, apiFail: 0 };
     function setHidden(card, bvid, hide) {
         if (card.dataset.bilibiliFilterKey !== bvid) return;
         card.classList.toggle(HIDDEN_CLASS, hide);
@@ -151,6 +174,7 @@
             card.classList.add(HIDDEN_CLASS);
         });
         stats.live = live;
+        let title = 0;
         document.querySelectorAll('a[href*="/video/BV"]').forEach((a) => {
             const m = a.href.match(/\/video\/(BV[0-9A-Za-z]{10})/);
             if (!m) return;
@@ -158,15 +182,27 @@
             if (!card || seen.has(card)) return;
             seen.add(card);
             const bvid = m[1];
-            card.dataset.bilibiliFilterKey = bvid;
+            // Title keyword filter (checked before API lookup to avoid unnecessary requests).
+            if (matchTitleKeyword(cardTitle(card))) {
+                title++;
+                card.dataset.bilibiliFilterKey = 'title';
+                card.classList.add(HIDDEN_CLASS);
+                return;
+            }
             // Label rendered on the card itself (re-checked every scan, since
             // the refresh button reuses card elements and swaps their content).
-            if (AI_RE.test(card.textContent)) { card.classList.add(HIDDEN_CLASS); return; }
+            if (AI_RE.test(card.textContent)) {
+                card.dataset.bilibiliFilterKey = 'ai';
+                card.classList.add(HIDDEN_CLASS);
+                return;
+            }
+            card.dataset.bilibiliFilterKey = bvid;
             const c = cache[bvid];
             if (c) { card.classList.toggle(HIDDEN_CLASS, c.ai); return; }
             card.classList.remove(HIDDEN_CLASS);
             isAI(bvid).then((ai) => setHidden(card, bvid, ai));
         });
+        stats.title = title;
         const containers = new Set(touched);
         seen.forEach((c) => containers.add(c.parentElement));
         containers.forEach(relayout);
@@ -183,7 +219,7 @@
     }
 
     new MutationObserver(schedule).observe(document.documentElement, {
-        childList: true, subtree: true, attributes: true, attributeFilter: ['href'],
+        childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'title'],
     });
     document.addEventListener('DOMContentLoaded', schedule);
     window.addEventListener('resize', schedule); // slot styles depend on media queries
